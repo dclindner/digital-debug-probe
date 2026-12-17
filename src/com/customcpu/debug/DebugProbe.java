@@ -174,36 +174,140 @@ public class DebugProbe extends Node implements Element {
         this.skipBreakAddr = addr;
     }
 
-    public byte[] readMemory(int offset, int length) {
-        if (model == null || length <= 0) {
-            return new byte[0];
+    private List<RAMInterface> getMainRamBanks() {
+        List<RAMInterface> rams = new java.util.ArrayList<>();
+        if (model == null) {
+            return rams;
         }
-
-        RAMInterface targetRam = null;
-
         for (Node n : model.getNodes()) {
             if (n instanceof RAMInterface) {
-                targetRam = (RAMInterface) n;
-                break;
+                RAMInterface r = (RAMInterface) n;
+                if (r.getMemory().getData().length >= 1024) {
+                    rams.add(r);
+                }
             }
         }
+        return rams;
+    }
 
-        if (targetRam == null) {
+    public String getMemoryLayoutJson() {
+        List<RAMInterface> rams = getMainRamBanks();
+        if (rams.isEmpty()) {
+            return "{\"base\":0,\"size\":0}";
+        }
+        int bankWords = rams.get(0).getMemory().getData().length;
+        int totalBankBytes = bankWords * (rams.size() >= 2 ? 2 : 1);
+        int ramSize = Math.min(0x10000, totalBankBytes);
+        int ramBase = (ramSize < 0x10000) ? (0x10000 - ramSize) : 0x0000;
+        return String.format("{\"base\":%d,\"size\":%d}", ramBase, ramSize);
+    }
+
+    public byte[] readMemory(int offset, int length) {
+        if (model == null || length <= 0 || offset > 0xFFFF) {
             return new byte[0];
         }
 
-        DataField memory = targetRam.getMemory();
-        int maxSize = memory.getData().length;
-        byte[] result = new byte[length];
-
-        for (int i = 0; i < length; i++) {
-            int addr = offset + i;
-            if (addr >= 0 && addr < maxSize) {
-                result[i] = (byte) (memory.getDataWord(addr) & 0xFF);
-            }
+        int effectiveEnd = Math.min(0xFFFF, offset + length - 1);
+        int actualLen = effectiveEnd - offset + 1;
+        if (actualLen <= 0) {
+            return new byte[0];
         }
 
+        DataField romMem = findProgramRom();
+        List<RAMInterface> rams = getMainRamBanks();
+        DataField evenRam = rams.size() >= 2 ? rams.get(1).getMemory() : (rams.isEmpty() ? null : rams.get(0).getMemory());
+        DataField oddRam  = rams.isEmpty() ? null : rams.get(0).getMemory();
+
+        byte[] result = new byte[actualLen];
+        for (int i = 0; i < actualLen; i++) {
+            int cpuAddr = offset + i;
+
+            if (cpuAddr <= 0x6FFF && romMem != null) {
+                // ROM space (0x0000 - 0x6FFF): 16-bit word addressed (cpuAddr >> 1), little-endian
+                int wordIdx = cpuAddr >> 1;
+                if (wordIdx >= 0 && wordIdx < romMem.getData().length) {
+                    long word = romMem.getDataWord(wordIdx) & 0xFFFFL;
+                    result[i] = (byte) ((cpuAddr & 1) == 0 ? (word & 0xFFL) : ((word >> 8) & 0xFFL));
+                }
+            } else if (cpuAddr >= 0x8000 && evenRam != null && oddRam != null) {
+                // RAM space (0x8000 - 0xFFFF): dual 8-bit banks addressed by cpuAddr >> 1
+                int bankIdx = cpuAddr >> 1;
+                if (bankIdx >= 0 && bankIdx < evenRam.getData().length) {
+                    if (rams.size() >= 2) {
+                        result[i] = (byte) (((cpuAddr & 1) == 0
+                                ? evenRam.getDataWord(bankIdx)
+                                : oddRam.getDataWord(bankIdx)) & 0xFFL);
+                    } else {
+                        result[i] = (byte) (evenRam.getDataWord(bankIdx) & 0xFFL);
+                    }
+                }
+            }
+            // 0x7000 - 0x7FFF (I/O) returns 0x00 bytes so scrolling across 0x0000..0xFFFF is seamless
+        }
         return result;
     }
 
+    public String inspectRamNodes() {
+        if (model == null) return "model=null";
+        StringBuilder sb = new StringBuilder();
+        int idx = 0;
+        for (Node n : model.getNodes()) {
+            if (n instanceof RAMInterface) {
+                RAMInterface r = (RAMInterface) n;
+                long[] data = r.getMemory().getData();
+                int firstNonZeroIdx = -1;
+                long firstNonZeroVal = 0;
+                for (int i = 0; i < data.length; i++) {
+                    if (data[i] != 0) {
+                        firstNonZeroIdx = i;
+                        firstNonZeroVal = data[i];
+                        break;
+                    }
+                }
+                sb.append(String.format("RAM[%d]: class=%s, len=%d, firstNonZero=@0x%x=0x%x; ",
+                        idx, n.getClass().getSimpleName(), data.length, firstNonZeroIdx, firstNonZeroVal));
+                idx++;
+            }
+        }
+        return sb.length() == 0 ? "No RAMInterface nodes found" : sb.toString();
+    }
+    
+    private DataField findProgramRom() {
+        if (model == null) return null;
+        for (Node n : model.getNodes()) {
+            if (n instanceof RAMInterface) continue;
+
+            Class<?> cls = n.getClass();
+            while (cls != null && cls != Object.class) {
+                // 1. Check fields (e.g., ROM.data)
+                for (java.lang.reflect.Field f : cls.getDeclaredFields()) {
+                    if (DataField.class.isAssignableFrom(f.getType())) {
+                        try {
+                            f.setAccessible(true);
+                            DataField df = (DataField) f.get(n);
+                            if (df != null && df.getData().length >= 1024) {
+                                return df;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                // 2. Check methods
+                for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
+                    if (m.getParameterCount() == 0 && DataField.class.isAssignableFrom(m.getReturnType())) {
+                        try {
+                            m.setAccessible(true);
+                            DataField df = (DataField) m.invoke(n);
+                            if (df != null && df.getData().length >= 1024) {
+                                return df;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                cls = cls.getSuperclass();
+            }
+        }
+        return null;
+    }
 }

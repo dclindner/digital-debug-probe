@@ -64,6 +64,10 @@ public class ProbeTcpServer extends Thread {
                 int length = (int) extractLong(line, "length", 0L);
                 byte[] bytes = probe.readMemory(offset, length);
                 out.println(buildByteArrayJson(bytes));
+            } else if ("inspectRam".equals(cmd)) {
+                out.println("{\"info\":\"" + probe.inspectRamNodes() + "\"}");
+            } else if ("getMemoryLayout".equals(cmd)) {
+                out.println(probe.getMemoryLayoutJson());
             } else {
                 out.println("{\"error\":\"unknown command\"}");
             }
