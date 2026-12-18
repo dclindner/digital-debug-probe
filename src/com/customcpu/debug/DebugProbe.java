@@ -100,9 +100,7 @@ public class DebugProbe extends Node implements Element {
     @Override
     public void init(Model model) throws NodeException {
         this.model = model;
-        this.registers.clear();
-        this.skipBreakAddr = -1L;
-        this.prevFetch = false;
+        resetState();
 
         // Point the singleton TCP server to this new simulation's DebugProbe instance
         activeProbe = this;
@@ -115,6 +113,13 @@ public class DebugProbe extends Node implements Element {
 
     public static DebugProbe getActiveProbe() {
         return activeProbe;
+    }
+
+    public void resetState() {
+        this.registers.clear();
+        this.skipBreakAddr = -1L;
+        this.prevFetch = false;
+        this.brkOut.setValue(0L);
     }
 
     @Override

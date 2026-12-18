@@ -70,6 +70,9 @@ public class ProbeTcpServer extends Thread {
                 out.println("{\"info\":\"" + probe.inspectRamNodes() + "\"}");
             } else if ("getMemoryLayout".equals(cmd)) {
                 out.println(probe.getMemoryLayoutJson());
+            } else if ("reset".equals(cmd)) {
+                probe.resetState();
+                out.println("{\"ok\":true}");
             } else {
                 out.println("{\"error\":\"unknown command\"}");
             }
