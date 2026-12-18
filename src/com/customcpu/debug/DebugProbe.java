@@ -26,6 +26,7 @@ public class DebugProbe extends Node implements Element {
     public static final ElementTypeDescription DESCRIPTION =
             new ElementTypeDescription(DebugProbe.class,
                     input("PC"),
+                    input("IR"),
                     input("Ax"),
                     input("Bx"),
                     input("Cx"),
@@ -37,12 +38,14 @@ public class DebugProbe extends Node implements Element {
                     input("SP"),
                     input("SBP"),
                     input("SR"),
-                    input("FETCH")
+                    input("FETCH"),
+                    input("HALT")
             )
             .addAttribute(Keys.ROTATE)
             .addAttribute(Keys.LABEL);
 
     private ObservableValue pcIn;
+    private ObservableValue irIn;
     private ObservableValue axIn;
     private ObservableValue bxIn;
     private ObservableValue cxIn;
@@ -55,13 +58,16 @@ public class DebugProbe extends Node implements Element {
     private ObservableValue sbpIn;
     private ObservableValue srIn;
     private ObservableValue fetchIn;
+    private ObservableValue haltIn;
     private final ObservableValue brkOut;
     private final Map<String, Long> registers = new ConcurrentHashMap<>();
     private final Set<Long> breakpoints = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile long skipBreakAddr = -1L;
     private Model model;
-    private ProbeTcpServer tcpServer;
     private boolean prevFetch = false;
+    private static volatile DebugProbe activeProbe;
+    private static ProbeTcpServer tcpServer;
+
 
     public DebugProbe(ElementAttributes attr) {
         this.brkOut = new ObservableValue("BRK", 1).setDescription("Triggers Digital BRK on breakpoint hit");
@@ -70,18 +76,20 @@ public class DebugProbe extends Node implements Element {
     @Override
     public void setInputs(ObservableValues inputs) throws NodeException {
         pcIn    = inputs.get(0).checkBits(16, this, 0).addObserverToValue(this);
-        axIn    = inputs.get(1).checkBits(16, this, 1).addObserverToValue(this);
-        bxIn    = inputs.get(2).checkBits(16, this, 2).addObserverToValue(this);
-        cxIn    = inputs.get(3).checkBits(16, this, 3).addObserverToValue(this);
-        dxIn    = inputs.get(4).checkBits(16, this, 4).addObserverToValue(this);
-        exIn    = inputs.get(5).checkBits(16, this, 5).addObserverToValue(this);
-        fxIn    = inputs.get(6).checkBits(16, this, 6).addObserverToValue(this);
-        tdIn    = inputs.get(7).checkBits(16, this, 7).addObserverToValue(this);
-        ixIn    = inputs.get(8).checkBits(16, this, 8).addObserverToValue(this);
-        spIn    = inputs.get(9).checkBits(16, this, 9).addObserverToValue(this);
-        sbpIn   = inputs.get(10).checkBits(16, this, 10).addObserverToValue(this);
-        srIn    = inputs.get(11).checkBits(7, this, 11).addObserverToValue(this);
-        fetchIn = inputs.get(12).checkBits(1, this, 12).addObserverToValue(this);
+        irIn    = inputs.get(1).checkBits(16, this, 1).addObserverToValue(this);
+        axIn    = inputs.get(2).checkBits(16, this, 2).addObserverToValue(this);
+        bxIn    = inputs.get(3).checkBits(16, this, 3).addObserverToValue(this);
+        cxIn    = inputs.get(4).checkBits(16, this, 4).addObserverToValue(this);
+        dxIn    = inputs.get(5).checkBits(16, this, 5).addObserverToValue(this);
+        exIn    = inputs.get(6).checkBits(16, this, 6).addObserverToValue(this);
+        fxIn    = inputs.get(7).checkBits(16, this, 7).addObserverToValue(this);
+        tdIn    = inputs.get(8).checkBits(16, this, 8).addObserverToValue(this);
+        ixIn    = inputs.get(9).checkBits(16, this, 9).addObserverToValue(this);
+        spIn    = inputs.get(10).checkBits(16, this, 10).addObserverToValue(this);
+        sbpIn   = inputs.get(11).checkBits(16, this, 11).addObserverToValue(this);
+        srIn    = inputs.get(12).checkBits(7, this, 12).addObserverToValue(this);
+        fetchIn = inputs.get(13).checkBits(1, this, 13).addObserverToValue(this);
+        haltIn = inputs.get(14).checkBits(1, this, 14).addObserverToValue(this);
     }
 
     @Override
@@ -92,13 +100,27 @@ public class DebugProbe extends Node implements Element {
     @Override
     public void init(Model model) throws NodeException {
         this.model = model;
-        this.tcpServer = new ProbeTcpServer(this, 41115);
-        this.tcpServer.start();
+        this.registers.clear();
+        this.skipBreakAddr = -1L;
+        this.prevFetch = false;
+
+        // Point the singleton TCP server to this new simulation's DebugProbe instance
+        activeProbe = this;
+
+        if (tcpServer == null) {
+            tcpServer = new ProbeTcpServer(41115);
+            tcpServer.start();
+        }
+    }
+
+    public static DebugProbe getActiveProbe() {
+        return activeProbe;
     }
 
     @Override
     public void readInputs() throws NodeException {
         long pc    = pcIn.getValue() & 0xFFFFL;
+        long ir    = irIn.getValue() & 0xFFFFL;
         long ax    = axIn.getValue() & 0xFFFFL;
         long bx    = bxIn.getValue() & 0xFFFFL;
         long cx    = cxIn.getValue() & 0xFFFFL;
@@ -111,8 +133,10 @@ public class DebugProbe extends Node implements Element {
         long sbp   = sbpIn.getValue() & 0xFFFFL;
         long sr    = srIn.getValue() & 0x7FL;
         long fetch = fetchIn.getValue() & 0x1L;
+        long halt = haltIn.getValue() & 0x1L;
 
         registers.put("PC", pc);
+        registers.put("IR", ir);
         registers.put("Ax", ax);
         registers.put("Al", ax & 0xFFL);
         registers.put("Ah", (ax >> 8) & 0xFFL);
@@ -129,6 +153,7 @@ public class DebugProbe extends Node implements Element {
         registers.put("SBP", sbp);
         registers.put("SR", sr);
         registers.put("FETCH", fetch);
+        registers.put("HALT", halt);
 
         boolean enteredStepZero = (!prevFetch && fetch == 1L);
         prevFetch = (fetch == 1L);
@@ -138,7 +163,8 @@ public class DebugProbe extends Node implements Element {
         }
 
         boolean bpHit = enteredStepZero && (pc != skipBreakAddr) && breakpoints.contains(pc);
-        brkOut.setValue(bpHit ? 1L : 0L);
+        boolean haltHit = (halt == 1L);
+        brkOut.setValue((bpHit || haltHit) ? 1L : 0L);
     }
 
     @Override
@@ -153,7 +179,7 @@ public class DebugProbe extends Node implements Element {
 
     public Map<String, Long> getRegisterSnapshot() {
         Map<String, Long> ordered = new LinkedHashMap<>();
-        String[] keys = {"PC", "Ax", "Al", "Ah", "Bx", "Bl", "Bh", "Cx", "Dx", "Ex", "Fx", "TD", "Ix", "SP", "SBP", "SR", "FETCH"};
+        String[] keys = {"PC", "IR", "Ax", "Al", "Ah", "Bx", "Bl", "Bh", "Cx", "Dx", "Ex", "Fx", "TD", "Ix", "SP", "SBP", "SR", "FETCH", "HALT"};
         
         for (String k : keys) {
             ordered.put(k, registers.getOrDefault(k, 0L));

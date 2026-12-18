@@ -23,7 +23,8 @@ When added to a schematic (**Components → Custom CPU → Debug → DebugProbe*
 
 | Pin Name | Width | Description |
 | :--- | :---: | :--- |
-| **`PC`** | 16-bit | Program Counter (current instruction address) |
+| **`PC`** | 16-bit | Program Counter (address of the upcoming instruction at Step 0) |
+| **`IR`** | 16-bit | Instruction Register *(holds the opcode of the previously executed instruction when paused at Step 0)* |
 | **`Ax`** | 16-bit | General Purpose Register A (also exposes derived `Al` and `Ah`) |
 | **`Bx`** | 16-bit | General Purpose Register B (also exposes derived `Bl` and `Bh`) |
 | **`Cx`** | 16-bit | General Purpose Register C |
@@ -34,8 +35,10 @@ When added to a schematic (**Components → Custom CPU → Debug → DebugProbe*
 | **`Ix`** | 16-bit | Index Register |
 | **`SP`** | 16-bit | Stack Pointer |
 | **`SBP`** | 16-bit | Stack Base Pointer |
-| **`SR`** | 7-bit | Status / Flags Register |
+| **`SR`** | 8-bit | Status / Flags Register |
 | **`FETCH`** | 1-bit | Instruction Fetch indicator (`1` during Step 0 / Fetch cycle) |
+| **`HALT`** | 1-bit | Processor Halt indicator (`1` when `halt` is active; triggers `BRK` immediately) |
+
 
 ### Outputs
 

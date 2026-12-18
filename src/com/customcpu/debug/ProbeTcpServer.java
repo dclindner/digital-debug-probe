@@ -15,14 +15,12 @@ import java.util.regex.Pattern;
 
 public class ProbeTcpServer extends Thread {
 
-    private final DebugProbe probe;
     private final int port;
     private volatile boolean running = true;
     private ServerSocket serverSocket;
 
-    public ProbeTcpServer(DebugProbe probe, int port) {
+    public ProbeTcpServer(int port) {
         super("Digital-DebugProbe-TCP");
-        this.probe = probe;
         this.port = port;
         setDaemon(true);
     }
@@ -40,6 +38,10 @@ public class ProbeTcpServer extends Thread {
     }
 
     private void handleClient(Socket client) {
+        DebugProbe probe = DebugProbe.getActiveProbe();
+
+        if (probe == null) return;
+
         try (Socket s = client;
              BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
              PrintWriter out = new PrintWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8), true)) {
