@@ -61,12 +61,14 @@ public class DebugProbe extends Node implements Element {
     private ObservableValue haltIn;
     private final ObservableValue brkOut;
     private final Map<String, Long> registers = new ConcurrentHashMap<>();
-    private final Set<Long> breakpoints = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private volatile long skipBreakAddr = -1L;
     private Model model;
     private boolean prevFetch = false;
+    private volatile long skipBreakAddr = -1L;
+
     private static volatile DebugProbe activeProbe;
     private static ProbeTcpServer tcpServer;
+    private static final Set<Long> breakpoints = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
 
 
     public DebugProbe(ElementAttributes attr) {
