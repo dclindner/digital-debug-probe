@@ -69,7 +69,9 @@ public class DebugProbe extends Node implements Element {
     private static ProbeTcpServer tcpServer;
     private static final Set<Long> breakpoints = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
-
+    private int cyclesSinceBreak = 0;
+    private volatile boolean autoYielded = false;
+    private volatile boolean clearYieldRequested = false;
 
     public DebugProbe(ElementAttributes attr) {
         this.brkOut = new ObservableValue("BRK", 1).setDescription("Triggers Digital BRK on breakpoint hit");
@@ -121,7 +123,9 @@ public class DebugProbe extends Node implements Element {
         this.registers.clear();
         this.skipBreakAddr = -1L;
         this.prevFetch = false;
-        this.brkOut.setValue(0L);
+        this.cyclesSinceBreak = 0;
+        this.autoYielded = false;
+        this.clearYieldRequested = true;
     }
 
     @Override
@@ -168,10 +172,29 @@ public class DebugProbe extends Node implements Element {
         if (skipBreakAddr != -1L && pc != skipBreakAddr) {
             skipBreakAddr = -1L;
         }
-
-        boolean bpHit = enteredStepZero && (pc != skipBreakAddr) && breakpoints.contains(pc);
+        
+        boolean bpHit   = enteredStepZero && (pc != skipBreakAddr) && breakpoints.contains(pc);
         boolean haltHit = (halt == 1L);
-        brkOut.setValue((bpHit || haltHit) ? 1L : 0L);
+
+        if (clearYieldRequested) {
+            autoYielded = false;
+            cyclesSinceBreak = 0;
+            clearYieldRequested = false;
+        }
+
+        if (bpHit || haltHit) {
+            cyclesSinceBreak = 0;
+            autoYielded = false;
+        } else if (!autoYielded) {
+            cyclesSinceBreak++;
+            if (cyclesSinceBreak >= 5000) {
+                cyclesSinceBreak = 0;
+                autoYielded = true;
+            }
+        }
+
+        registers.put("AUTO_YIELD", autoYielded ? 1L : 0L);
+        brkOut.setValue((bpHit || haltHit || autoYielded) ? 1L : 0L);
     }
 
     @Override
@@ -186,7 +209,7 @@ public class DebugProbe extends Node implements Element {
 
     public Map<String, Long> getRegisterSnapshot() {
         Map<String, Long> ordered = new LinkedHashMap<>();
-        String[] keys = {"PC", "IR", "Ax", "Al", "Ah", "Bx", "Bl", "Bh", "Cx", "Dx", "Ex", "Fx", "TD", "Ix", "SP", "SBP", "SR", "FETCH", "HALT"};
+        String[] keys = {"PC", "IR", "Ax", "Al", "Ah", "Bx", "Bl", "Bh", "Cx", "Dx", "Ex", "Fx", "TD", "Ix", "SP", "SBP", "SR", "FETCH", "HALT", "AUTO_YIELD"};
         
         for (String k : keys) {
             ordered.put(k, registers.getOrDefault(k, 0L));
@@ -205,6 +228,8 @@ public class DebugProbe extends Node implements Element {
 
     public void setSkipBreakAddress(long addr) {
         this.skipBreakAddr = addr;
+        this.cyclesSinceBreak = 0;
+        this.clearYieldRequested = true;
     }
 
     private List<RAMInterface> getMainRamBanks() {
