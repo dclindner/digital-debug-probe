@@ -51,6 +51,9 @@ exit /b 1
 :found
 echo Using Digital.jar: %DIGITAL_JAR%
 
+if not exist lib mkdir lib
+copy /y "%DIGITAL_JAR%" "lib\Digital.jar" >nul
+
 if exist build rmdir /s /q build
 mkdir "%OUT_DIR%"
 
