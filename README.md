@@ -119,4 +119,4 @@ digital-debug-probe/
 
 ## License
 
-MIT License
+This project is open-source software licensed under the [MIT License](license.md).
