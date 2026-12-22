@@ -21,6 +21,14 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static de.neemann.digital.core.element.PinInfo.input;
 
+/**
+ * DebugProbe
+ * 
+ * Provides a probe component for inclusion into a Digital project in support
+ * of debugging DASM projects.  Supports a custom CPU architecture.
+ * 
+ * Copyright: 2026 
+ */
 public class DebugProbe extends Node implements Element {
 
     public static final ElementTypeDescription DESCRIPTION =
